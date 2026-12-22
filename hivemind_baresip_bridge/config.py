@@ -12,11 +12,28 @@ just with a second file for the SIP-specific bits.
 """
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from os.path import expanduser, isfile, join
 from typing import List, Optional
 
 DEFAULT_CONFIG_PATH = join(expanduser("~"), ".hivemind_baresip_bridge.json")
+
+
+_MEDIA_DIRECTIONS = re.compile(r" - audio-video: \w+-\w+$")
+_SIP_URI = re.compile(r"(?P<scheme>sips?):(?P<user>[^@:;?\s]+)(?::[^@\s]*)?"
+                      r"@(?P<host>[^@;?\s]+)(?:[;?]\S*)?")
+
+
+def caller_uri(caller: str) -> str:
+    """Return the URI from the way baresip names a caller:
+    `[display name ]URI[ - audio-video: directions]`.
+
+    The caller chooses the display name, and it can look like a URI. The real
+    URI is the last word.
+    """
+    words = _MEDIA_DIRECTIONS.sub("", caller).split()
+    return words[-1] if words else ""
 
 
 @dataclass
@@ -31,9 +48,20 @@ class SIPConfig:
     allowlist: List[str] = field(default_factory=list)
 
     def is_allowed(self, number: str) -> bool:
+        """Compare the caller with each allowlist entry, as a whole.
+
+        An entry is a phone number or SIP user (on any host), a `user@host`,
+        a full SIP URI, or the full caller string from baresip.
+        """
         if not self.allowlist:
             return True
-        return number in self.allowlist
+        uri = caller_uri(number)
+        names = {number, uri}
+        if match := _SIP_URI.fullmatch(uri):
+            address = f"{match['user']}@{match['host']}"
+            names |= {match["user"], address, f"{match['scheme']}:{address}"}
+        names.discard("")
+        return any(str(entry).strip() in names for entry in self.allowlist)
 
 
 def _load_json(path: str) -> dict:
@@ -56,6 +84,10 @@ def load_sip_config(config_path: Optional[str] = None,
     path = config_path or os.environ.get("HIVEMIND_BARESIP_CONFIG") or \
         DEFAULT_CONFIG_PATH
     data = _load_json(path)
+    entries = data.get("allowlist", [])
+    if isinstance(entries, str):
+        # list() would make an entry of each character
+        entries = [entries]
 
     cfg = SIPConfig(
         user=data.get("sip_user"),
@@ -63,7 +95,7 @@ def load_sip_config(config_path: Optional[str] = None,
         gateway=data.get("sip_gateway"),
         transport=data.get("sip_transport", "udp"),
         auto_answer=data.get("auto_answer", True),
-        allowlist=list(data.get("allowlist", [])),
+        allowlist=list(entries),
     )
 
     cfg.user = os.environ.get("HIVEMIND_BARESIP_SIP_USER", cfg.user)
