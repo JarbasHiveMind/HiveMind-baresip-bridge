@@ -1,111 +1,68 @@
-# Setup walkthrough
+# Setup
 
-This walks a total beginner from nothing to a phone call that talks to
-your OVOS/HiveMind assistant. No prior SIP experience is assumed.
+<!-- agent-hint
+covers: SIP account, plugins, identity, run, Docker, troubleshooting
+source: hivemind_baresip_bridge/__main__.py, hivemind_baresip_bridge/config.py, Dockerfile
+generated: none
+verify: ! grep -oE -e "^ +-{2}[a-z-]+" -e "^[|] \`-{2}[a-z-]+" docs/setup.md | grep -oE -e "-{2}[a-z-]+" | grep -vxE -e "-{2}help" | grep -vxF -f <(grep -oE -e "\"-{2}[a-z-]+" hivemind_baresip_bridge/__main__.py | tr -d "\"") | grep .
+see: reference.md, index.md
+-->
 
-## What you are building
+This page takes you from nothing to a call that reaches hivemind-core. **Warning:** the caller hears no reply to speech ([issue 43](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/issues/43)). The bridge sends the words of the caller to hivemind-core, but it does not request audio for a `speak` reply. It plays only the audio of a `speak:b64_audio.response` message.
 
-A phone call is answered by [baresip](https://github.com/baresip/baresip),
-a SIP softphone. This bridge sits between baresip and your HiveMind hub:
-it turns the caller's speech into text, sends that text to hivemind-core,
-and plays the hub's spoken reply back into the call.
-
-You need three things: a SIP account (something that lets a phone number
-or SIP URI ring baresip), a running hivemind-core hub, and this bridge
-installed alongside a baresip binary.
-
-## 1. Get a SIP account
-
-You have two options. Pick one.
-
-### Option A: self-host Asterisk (what the reference deployment uses)
-
-This is the approach used on the project's own demo box. You run
-[Asterisk](https://www.asterisk.org/), a SIP server, and register two SIP
-extensions on it: one for baresip (the bridge) and one for whatever
-device or softphone calls in. Asterisk does not need to reach the public
-internet — it only needs to be reachable by baresip and by your calling
-device, so a LAN or a Tailscale network is enough.
-
-A minimal Asterisk setup needs two config files:
-
-- `pjsip.conf` (or `sip.conf` on older Asterisk) defines the extensions —
-  a username and password per extension, e.g. `1000` for the bridge and
-  `1001` for a test caller.
-- `extensions.conf` defines the dialplan — which extension can dial which,
-  and routes calls to the bridge's extension.
-
-Run Asterisk in Docker if you don't want to install it on the host
-directly; the official `andrius/asterisk` image or a plain Debian image
-with `apt install asterisk` both work. Once Asterisk is running and the
-two extensions are registered, you have a working SIP account for the
-bridge: the extension number is `sip_user`, the extension password is
-`sip_password`, and the Asterisk host is `sip_gateway`.
-
-To actually place a test call, use any SIP softphone (Linphone, Zoiper,
-or a second baresip instance) registered as the other extension and dial
-the bridge's extension number.
-
-### Option B: use a SIP trunk provider
-
-If you don't want to run your own SIP server, sign up with any SIP
-trunking provider (for example a VoIP reseller that gives you a DID
-number and SIP credentials). They give you a SIP username, password, and
-a gateway hostname — the same three values `sip_config.json` needs. This
-gets you a real phone number that the public can dial, at the cost of a
-subscription.
-
-## 2. Set up a HiveMind hub
-
-You need a running `hivemind-core` somewhere the bridge can reach, and a
-client credential for the bridge:
-
-```bash
-hivemind-core add-client --name baresip-bridge
-```
-
-This prints an access key and a password. Keep them.
-
-## 3. Install the bridge
-
-This package is **not on PyPI yet** (see
-[issue #5](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/issues/5)).
-`pip install HiveMind-baresip-bridge` will fail with "No matching
-distribution found". Until that is fixed, install from source, or better,
-use Docker so you don't have to install a native `baresip` binary
-yourself:
+## Start
 
 ```bash
 git clone https://github.com/JarbasHiveMind/HiveMind-baresip-bridge
 cd HiveMind-baresip-bridge
-docker build -t hivemind-baresip-bridge .
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow . ovos-stt-plugin-server ovos-vad-plugin-silero
+hivemind-baresip-bridge \
+  --sip-user 1000 \
+  --sip-password <sip-password> \
+  --sip-gateway sip.example.com
 ```
 
-The Dockerfile installs the `baresip` package from Debian, creates a
-Python virtualenv with `uv`, and installs this repo's `src/` into it
-along with `ovos-stt-plugin-server` and `ovos-vad-plugin-silero` — the
-speech-to-text and voice-activity-detection plugins the bridge needs to
-turn call audio into text.
+The command needs the identity of step 3.
 
-If you'd rather run from a plain checkout without Docker, you need a
-`baresip` binary on `PATH` (`apt install baresip` on Debian/Ubuntu) plus:
+## 1. Get a SIP account
+
+Use one of these.
+
+**Your own Asterisk server.** Run [Asterisk](https://www.asterisk.org/) with two extensions, one for the bridge and one for the phone that calls. `pjsip.conf` defines the accounts and `extensions.conf` routes the calls. [demo/asterisk](../demo/asterisk) has a working pair of files. The server only has to be reachable by the bridge and by the calling phone, so a LAN is sufficient. Call with a SIP softphone such as Linphone or Zoiper.
+
+**A SIP provider.** A provider gives you a user name, a password, a gateway host and usually a public phone number.
+
+## 2. Register the bridge on hivemind-core
+
+On the machine of hivemind-core:
 
 ```bash
-pip install .
+hivemind-core add-client --name baresip-bridge
+hivemind-core allow-msg recognizer_loop:utterance <node-id>
 ```
 
-## 4. Configure
-
-Two separate config files are involved.
-
-**HiveMind identity** (hub host, access key, password) — set once:
+The bridge also sends `baresip.dtmf` for key presses and `recognizer_loop:speech.recognition.unknown` when it cannot recognize speech. Allow them when a skill uses them:
 
 ```bash
-hivemind-client set-identity --key <access-key> --password <password> --host ws://core.example.com
+hivemind-core allow-msg baresip.dtmf <node-id>
+hivemind-core allow-msg recognizer_loop:speech.recognition.unknown <node-id>
 ```
 
-**SIP settings** — a JSON file, `~/.hivemind_baresip_bridge.json` by
-default:
+## 3. Store the identity
+
+On the machine of the bridge:
+
+```bash
+hivemind-client --app baresip-bridge set-identity --key <access-key> --password <password> --host ws://core.example.com
+```
+
+The bridge keeps its own identity in `~/.config/hivemind/baresip-bridge/_identity.json`. When that file does not exist and `~/.config/hivemind/_identity.json` does, it reads the shared file and logs a warning.
+
+## 4. Set the SIP account
+
+Give the values as options, as environment variables, or in `~/.hivemind_baresip_bridge.json`:
 
 ```json
 {
@@ -118,95 +75,62 @@ default:
 }
 ```
 
-`allowlist` restricts which caller numbers are answered. Leave it empty
-(as above) to accept calls from anyone — fine for a first test, but
-tighten it once the bridge is reachable from the outside.
+Then run `chmod 600 ~/.hivemind_baresip_bridge.json`. [Reference](reference.md) gives the order of precedence.
 
-If you run in Docker, mount this file and the HiveMind identity file into
-the container's `XDG_CONFIG_HOME` (the reference deployment sets
-`XDG_CONFIG_HOME=/app/config` and mounts a `config/hivemind` and
-`config/mycroft` directory tree in from the host).
+## 5. Set the speech plugins
 
-## 5. Register the bridge and whitelist its messages
+The bridge uses the STT and VAD plugins that the OVOS configuration (`~/.config/mycroft/mycroft.conf`) names. The default STT module is `ovos-stt-plugin-server`, which has a list of public Whisper servers. The audio of the caller then leaves your machine. To prevent that, set the plugin to your own server or use an offline STT plugin. [demo/bridge/mycroft.conf](../demo/bridge/mycroft.conf) is an example.
 
-A freshly added HiveMind client is denied every message type by default.
-This is the step beginners miss, and the symptom is confusing: the
-bridge connects fine, calls get answered, but hivemind-core never seems
-to respond. Whitelist the messages the bridge actually needs:
+## 6. Run and call
 
 ```bash
-hivemind-core allow-msg recognizer_loop:utterance <client_id>
-hivemind-core allow-msg speak:b64_audio <client_id>
-hivemind-core allow-msg baresip.dtmf <client_id>
+hivemind-baresip-bridge \
+  --sip-user 1000 \
+  --sip-password <sip-password> \
+  --sip-gateway sip.example.com
 ```
 
-`<client_id>` is printed by `add-client` and by `hivemind-core
-list-clients`.
+The bridge logs `Incoming call:` with the caller, answers, and listens. Speech becomes one `recognizer_loop:utterance` for each phrase.
 
-## 6. Run it
+## Run with Docker
+
+The image is Debian with `baresip`, `ffmpeg`, the bridge and the two speech plugins. Build it, write the identity to a volume, then start the bridge:
 
 ```bash
-hivemind-baresip-bridge --host ws://core.example.com --key <access-key> --password <password>
+docker build -t hivemind-baresip-bridge .
+docker run --rm -v hivemind-baresip:/app/config/hivemind --entrypoint hivemind-client hivemind-baresip-bridge --app baresip-bridge set-identity --key <access-key> --password <password> --host ws://<core-host>
+docker run --rm --network host -v hivemind-baresip:/app/config/hivemind \
+  -e HIVEMIND_HOST=ws://<core-host> \
+  -e SIP_USER=1000 \
+  -e SIP_PASSWORD=<sip-password> \
+  -e SIP_GATEWAY=sip.example.com \
+  hivemind-baresip-bridge
 ```
 
-Or, in Docker, `docker run` the image built above with the config volume
-mounted, or use a `docker-compose.yml` if you have one.
-
-## 7. Verify the round trip
-
-Call the SIP extension you configured (from your softphone, or by
-dialing the DID your provider gave you). You should see, in order:
-
-1. Asterisk (or your provider) logs the call being routed to the
-   bridge's extension.
-2. The bridge logs the call being answered (`auto_answer` is on by
-   default).
-3. Once you speak, the bridge's local VAD segments your speech and the
-   STT plugin transcribes it; the bridge logs the recognized text and
-   sends `recognizer_loop:utterance` to the hub.
-4. hivemind-core logs receiving the utterance, routes it to OVOS skills,
-   and returns a `speak:b64_audio` message.
-5. The bridge decodes the audio and plays it into the call — you should
-   hear the assistant's reply through the phone.
-
-If step 5 never happens but step 3 did, the almost-certain cause is the
-missing `allow-msg` whitelist from step 5 above, or the reply-path fix
-this bridge shipped (older checkouts did not speak back into the call at
-all — make sure you are on a current `dev`).
+The image writes the SIP file from `SIP_USER`, `SIP_PASSWORD` and `SIP_GATEWAY`, with UDP, auto answer and no allowlist. It passes `HIVEMIND_HOST` (default `ws://127.0.0.1`), `HIVEMIND_PORT` (5678), `HIVEMIND_ACCESS_KEY` and `HIVEMIND_PASSWORD` to the command. To change the speech plugins, mount your configuration at `/app/config/mycroft/mycroft.conf`.
 
 ## Troubleshooting
 
-**"invalid api key" on connect**: the bridge's `hivemind_bus_client`
-version is too old for the hub's protocol version. Update the bridge
-(`pip install -U` or rebuild the Docker image).
+**The caller hears nothing back.** See [issue 43](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/issues/43).
 
-**Calls connect but nothing is ever said back**: check `allow-msg` for
-`speak:b64_audio` on this client, and confirm your `hivemind-core`
-version includes the reply-audio path — the bridge itself never
-synthesizes speech, it only plays back what the hub sends.
+**Each call is rejected.** An `allowlist` entry must be the whole caller string of the `Incoming call:` line, for example a SIP URI. A plain phone number does not match ([issue 44](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/issues/44)).
 
-**"reconnect worker already running" in the logs, or duplicate
-connections**: this was a bug in older `hivemind_bus_client` where a
-lost connection could spawn a second reconnect loop. It is fixed
-upstream — update your `hivemind-bus-client` dependency.
+**The call rings and is not answered.** `--no-auto-answer` or `"auto_answer": false` is set. The command has no way to accept a call.
 
-**Stale pinned key after the hub was reinstalled / its identity
-changed**: the bridge pins the hub's Noise public key on first connect
-and will refuse to talk to a hub that suddenly presents a different key
-(this is a security feature, not a bug). Run:
+**The words do not reach a skill.** Make sure that `allow-msg recognizer_loop:utterance` was run for this node ID. Without it, hivemind-core answers `hive.policy.denied`.
+
+**`RuntimeError: timed out waiting for handshake`.** The server does not answer, or the password is wrong. The bridge tries the handshake 10 more times and stops.
+
+**The server key changed.** The bridge stores the key of hivemind-core at the first connection and refuses a different one. If you installed the server again, remove the stored key and start the bridge:
 
 ```bash
-hivemind-client reset-noise-pin
+hivemind-client --app baresip-bridge forget-server
 ```
 
-and reconnect.
+If you did not change the server, find out which machine answers at that address.
 
-**No audio heard on the call at all**: check that `ffmpeg` is available
-in the environment (the Docker image installs it) — the bridge uses it
-to transcode between the call's RTP audio and the WAV format the STT
-plugin and TTS playback expect.
+**The identity file of the bridge was deleted.** Run `hivemind-core reset-noise-pin <node-id>` on the server.
 
-## Related documents
+---
 
-- [../README.md](../README.md) — architecture overview and quick
-  reference.
+[Home](index.md) · [Next →](reference.md)
