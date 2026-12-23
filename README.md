@@ -8,9 +8,7 @@ verify: ! grep -oE -e "^ +-{2}[a-z-]+" -e "^[|] \`-{2}[a-z-]+" README.md | grep 
 see: docs/index.md, docs/setup.md, docs/reference.md
 -->
 
-Answers phone calls over SIP with [baresipy](https://github.com/TigreGotico/baresipy), turns the speech of the caller into text with local OVOS plugins, and sends the text to [hivemind-core](https://github.com/JarbasHiveMind/HiveMind-core).
-
-> **Warning:** the caller hears no reply to speech ([issue 43](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/issues/43)). The bridge sends the words of the caller to hivemind-core, but it does not request audio for a `speak` reply. It plays only the audio of a `speak:b64_audio.response` message.
+Answers phone calls over SIP with [baresipy](https://github.com/TigreGotico/baresipy). OVOS plugins turn the speech of the caller into text. The bridge sends the text to [hivemind-core](https://github.com/JarbasHiveMind/HiveMind-core) and speaks the reply into the call.
 
 ## Install
 
@@ -24,15 +22,17 @@ source .venv/bin/activate
 uv pip install --prerelease=allow . ovos-stt-plugin-server ovos-vad-plugin-silero
 ```
 
-The package is also on PyPI: `uv pip install --prerelease=allow HiveMind-baresip-bridge`. It does not bring the speech-to-text and voice-detection plugins.
+The package is also on PyPI, as prereleases: `uv pip install --prerelease=allow HiveMind-baresip-bridge`. It does not bring the speech-to-text and voice-detection plugins.
 
 ## Quickstart
 
-On the machine of hivemind-core:
+You need a running hivemind-core with an agent behind it, for example OVOS. A spoken reply also needs the [hivemind-audio-binary-protocol](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol) plugin on the server. [Setup](docs/setup.md) gives its configuration.
+
+On the machine of hivemind-core, register the bridge. A client can send nothing until you allow it. `add-client` prints the node ID, the access key and the password.
 
 ```bash
 hivemind-core add-client --name baresip-bridge
-hivemind-core allow-msg recognizer_loop:utterance <node-id>
+hivemind-core allow-msg recognizer_loop:utterance speak:b64_audio <node-id>
 ```
 
 On the machine of the bridge:
@@ -51,8 +51,9 @@ Read [Setup](docs/setup.md) before the first call. With the default OVOS configu
 
 | Page | Contents |
 | :--- | :--- |
-| [Setup](docs/setup.md) | SIP account, speech plugins, identity, Docker, troubleshooting |
+| [Setup](docs/setup.md) | SIP account, server, speech plugins, identity, Docker, troubleshooting |
 | [Reference](docs/reference.md) | Options, settings, messages, limits, security |
 | [Demo](demo/README.md) | A local Docker stack that places SIP calls into the bridge |
+| [HiveMind community docs: SIP / baresip](https://jarbashivemind.github.io/HiveMind-community-docs/integrations/sip/) | The bridge as one part of a HiveMind network |
 
 Apache-2.0, see [LICENSE](LICENSE).

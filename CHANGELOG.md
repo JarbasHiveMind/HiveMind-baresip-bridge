@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.4a1](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/tree/0.1.4a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/compare/0.1.3a1...0.1.4a1)
+
+**Merged pull requests:**
+
+- fix: reject a second call, match allowlist numbers and speak replies [\#46](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/pull/46) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.1.3a1](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/tree/0.1.3a1) (2026-09-19)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/compare/0.1.2a1...0.1.3a1)
@@ -58,19 +66,19 @@
 
 ## [0.1.0a1](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/tree/0.1.0a1) (2026-09-01)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/compare/0.0.1a9...0.1.0a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/compare/0.0.1a10...0.1.0a1)
 
 **Merged pull requests:**
 
 - feat: reproducible self-contained SIP voice demo + per-call session-isolation e2e test [\#27](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/pull/27) ([JarbasAl](https://github.com/JarbasAl))
 
-## [0.0.1a9](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/tree/0.0.1a9) (2026-08-15)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/compare/0.0.1a10...0.0.1a9)
-
 ## [0.0.1a10](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/tree/0.0.1a10) (2026-08-15)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/compare/0.0.1a8...0.0.1a10)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/compare/0.0.1a9...0.0.1a10)
+
+## [0.0.1a9](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/tree/0.0.1a9) (2026-08-15)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/compare/0.0.1a8...0.0.1a9)
 
 ## [0.0.1a8](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/tree/0.0.1a8) (2026-08-15)
 
