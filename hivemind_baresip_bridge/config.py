@@ -30,10 +30,21 @@ def caller_uri(caller: str) -> str:
     `[display name ]URI[ - audio-video: directions]`.
 
     The caller chooses the display name, and it can look like a URI. The real
-    URI is the last word.
+    URI is the last word. A URI parameter can hold a space, and then the last
+    word is only its tail, so a caller with a `:` in another word has no URI.
     """
     words = _MEDIA_DIRECTIONS.sub("", caller).split()
-    return words[-1] if words else ""
+    if not words or any(":" in word for word in words[:-1]):
+        return ""
+    return words[-1]
+
+
+def is_peer(caller: str, uri: str) -> bool:
+    """Tell if `caller`, from an incoming call line, has exactly this URI.
+
+    The other lines of baresip name the peer by its URI only.
+    """
+    return f" {_MEDIA_DIRECTIONS.sub('', caller)}".endswith(f" {uri}")
 
 
 @dataclass

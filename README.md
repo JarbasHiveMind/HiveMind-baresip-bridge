@@ -98,6 +98,8 @@ file, `~/.hivemind_baresip_bridge.json` by default (override the path with
   mode the bridge uses SIP URIs verbatim and performs no registration.
 - `allowlist` lists the caller numbers permitted to reach the bridge.
   Leave it empty, or omit it, to accept calls from anyone.
+  When it has entries, the bridge rejects a caller whose display name
+  contains `:`, unless an entry is the full caller string.
 - You can override every field with an environment variable
   (`HIVEMIND_BARESIP_SIP_USER`, `HIVEMIND_BARESIP_SIP_PASSWORD`,
   `HIVEMIND_BARESIP_SIP_GATEWAY`, `HIVEMIND_BARESIP_SIP_TRANSPORT`) or a

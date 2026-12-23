@@ -14,7 +14,7 @@ from ovos_bus_client.message import Message
 from ovos_utils.fakebus import FakeBus
 
 from hivemind_baresip_bridge.bridge import BaresipBridge
-from hivemind_baresip_bridge.config import SIPConfig
+from hivemind_baresip_bridge.config import SIPConfig, caller_uri
 
 ACCOUNT = "sip:bridge@pbx.example.com"
 ALICE = "sip:+15551234567@pbx.example.com"
@@ -86,7 +86,100 @@ def test_second_call_before_the_first_is_established(make_bridge):
     bridge = make_bridge()
     ring(bridge, ALICE)
     ring(bridge, BOB)
+    # here the command would end the first call too
+    assert commands(bridge) == ["/accept"]
+    bridge._handle_output_line(f"{ACCOUNT}: Call established: {ALICE}")
     assert commands(bridge) == ["/accept", "/hangupall dir=in"]
+    assert bridge.call_status == "ESTABLISHED"
+    assert caller_uri(bridge._caller) == ALICE
+
+    bridge._handle_output_line(f"{ALICE}: session closed: Connection reset by peer")
+    establish(bridge, BOB)
+    assert commands(bridge) == ["/accept", "/hangupall dir=in", "/accept"]
+
+
+def test_second_caller_gives_up_before_the_first_is_established(make_bridge):
+    bridge = make_bridge()
+    ring(bridge, ALICE)
+    ring(bridge, BOB)
+    bridge._handle_output_line(f"{BOB}: session closed: 487 Request Terminated")
+    bridge._handle_output_line(f"{ACCOUNT}: Call established: {ALICE}")
+    # in baresip 1.0.0 a rejection with no second call ends the first
+    assert commands(bridge) == ["/accept"]
+    assert caller_uri(bridge._caller) == ALICE
+
+
+def test_first_caller_gives_up_before_the_call_is_established(make_bridge):
+    bridge = make_bridge()
+    ring(bridge, ALICE)
+    ring(bridge, BOB)
+    bridge._handle_output_line(f"{ALICE}: session closed: 487 Request Terminated")
+    assert commands(bridge) == ["/accept", "/hangupall dir=in"]
+    ring(bridge, ALICE)
+    assert commands(bridge) == ["/accept", "/hangupall dir=in", "/accept"]
+
+
+def test_end_of_two_rejected_calls_does_not_end_the_first(make_bridge):
+    bridge = make_bridge()
+    establish(bridge)
+    listener = bridge._listener
+    callers = [BOB, "sip:mallory@evil.example;x sip:carol@pbx.example.com"]
+    for caller in callers:
+        ring(bridge, caller)
+    for caller in callers:
+        bridge._handle_output_line(f"{caller}: session closed: 487 Request Terminated")
+    assert bridge.call_status == "ESTABLISHED"
+    listener.stop.assert_not_called()
+
+
+def test_established_call_from_another_caller_is_ended(make_bridge):
+    bridge = make_bridge(allowlist=["+15551234567"])
+    ring(bridge, ALICE)
+    ring(bridge, BOB)
+    bridge._handle_output_line(f"{ACCOUNT}: Call established: {BOB}")
+    assert commands(bridge) == ["/accept", "/hangupall dir=in", "/hangup"]
+    assert bridge._listener is None
+    assert bridge.call_status == "DISCONNECTED"
+
+    establish(bridge, ALICE)
+    assert commands(bridge)[3:] == ["/accept"]
+    assert caller_uri(bridge._caller) == ALICE
+
+
+def test_rejected_caller_that_is_established_is_ended(make_bridge):
+    bridge = make_bridge(allowlist=["+15551234567"], auto_answer=False)
+    ring(bridge, ALICE)
+    ring(bridge, BOB)
+    bridge.accept_call()
+    bridge._handle_output_line(f"{ACCOUNT}: Call established: {BOB}")
+    assert commands(bridge) == ["b", "/accept", "/hangup"]
+    assert bridge._session_id is None
+
+
+def test_established_call_from_another_allowed_caller_continues(make_bridge):
+    bridge = make_bridge(allowlist=["+15551234567", "+15559876543"])
+    ring(bridge, ALICE)
+    ring(bridge, BOB)
+    bridge._handle_output_line(f"{ACCOUNT}: Call established: {BOB}")
+    assert commands(bridge) == ["/accept", "/hangupall dir=in"]
+    assert caller_uri(bridge._caller) == BOB
+    bridge._handle_output_line(f"{BOB}: session closed: Connection reset by peer")
+    assert bridge._session_id is None
+
+
+def test_allowlist_entry_with_a_display_name_stays_connected(make_bridge):
+    bridge = make_bridge(allowlist=[f"Desk: Alice {ALICE}"])
+    establish(bridge, ALICE, name="Desk: Alice", line=LINE_FORMATS[0])
+    assert commands(bridge) == ["/accept"]
+    assert bridge._session_id is not None
+
+
+def test_outgoing_call_does_not_need_the_allowlist(make_bridge):
+    bridge = make_bridge(allowlist=["+15551234567"])
+    bridge._handle_output_line(f"call: connecting to '{BOB}'..")
+    bridge._handle_output_line(f"{ACCOUNT}: Call established: {BOB};transport=udp")
+    assert commands(bridge) == []
+    assert bridge._session_id is not None
 
 
 def test_baresip_1_0_0_rejects_the_second_call_with_b(make_bridge):
@@ -143,6 +236,9 @@ def test_allowed_caller_is_answered(make_bridge, line, name, entry):
     ("", "sip:+15551234567"),
     ("", "sip:bob:+15551234567@pbx.example.com"),
     ("", "sip:bob@pbx.example.com;user=+15551234567"),
+    # a parameter of the URI can hold a space
+    ("", "sip:mallory@evil.example;x sip:+15551234567@pbx.example.com"),
+    ("", "tel:x@evil.example;a +15551234567"),
     # the caller chooses the display name
     ("+15551234567", BOB),
     (ALICE, BOB),
@@ -223,3 +319,80 @@ def test_reply_to_an_ended_call_is_not_played_into_the_next(make_bridge):
         bridge._replies.join()
     assert requests == []
     send_audio.assert_not_called()
+
+
+def sources(bridge):
+    """The audio sources that baresip received."""
+    sent = [c.args[0] for c in bridge.baresip.sendline.call_args_list]
+    return [c for c in sent if c.startswith("/ausrc")]
+
+
+def test_next_caller_does_not_hear_the_reply_to_the_previous_one(make_bridge):
+    bridge = make_bridge()
+    establish(bridge, ALICE)
+    playing = threading.Event()
+    bridge.baresip.sendline.side_effect = \
+        lambda line: playing.set() if "reply.wav" in line else None
+
+    with patch.object(baresipy.BareSIP, "convert_audio",
+                      return_value=("/tmp/reply.wav", 60.0)):
+        bridge._replies.put((bridge._session_id,
+                             tempfile.mkstemp(suffix=".wav")[1]))
+        assert playing.wait(10)
+        bridge._handle_output_line(
+            f"{ALICE}: session closed: Connection reset by peer")
+        assert sources(bridge)[-1] == f"/ausrc {bridge._default_ausrc}"
+        bridge._replies.join()
+    ring(bridge, BOB)
+    assert sources(bridge)[0] == "/ausrc aufile,/tmp/reply.wav"
+    assert sources(bridge)[-1] == f"/ausrc {bridge._default_ausrc}"
+
+
+def test_reply_converted_during_the_change_of_caller_is_not_played(make_bridge):
+    bridge = make_bridge()
+    establish(bridge, ALICE)
+
+    def convert(*args, **kwargs):
+        bridge._handle_output_line(
+            f"{ALICE}: session closed: Connection reset by peer")
+        establish(bridge, BOB)
+        return "/tmp/reply.wav", 1.0
+
+    with patch.object(baresipy.BareSIP, "convert_audio", side_effect=convert):
+        bridge._replies.put((bridge._session_id,
+                             tempfile.mkstemp(suffix=".wav")[1]))
+        bridge._replies.join()
+    assert caller_uri(bridge._caller) == BOB
+    assert "/ausrc aufile,/tmp/reply.wav" not in sources(bridge)
+
+
+def test_silence_follows_a_reply_sent_as_the_call_ends(make_bridge):
+    bridge = make_bridge()
+    establish(bridge, ALICE)
+    received = []
+
+    def sendline(line):
+        if "reply.wav" in line:
+            bridge._handle_output_line(
+                f"{ALICE}: session closed: Connection reset by peer")
+        received.append(line)
+
+    bridge.baresip.sendline.side_effect = sendline
+    with patch.object(baresipy.BareSIP, "convert_audio",
+                      return_value=("/tmp/reply.wav", 1.0)):
+        bridge._replies.put((bridge._session_id,
+                             tempfile.mkstemp(suffix=".wav")[1]))
+        bridge._replies.join()
+    assert "/ausrc aufile,/tmp/reply.wav" in received
+    assert received[-1] == f"/ausrc {bridge._default_ausrc}"
+
+
+def test_invalid_base64_leaves_no_file(make_bridge, tmp_path, monkeypatch):
+    bridge = make_bridge()
+    establish(bridge)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    bridge.handle_tts_b64_response(Message(
+        "speak:b64_audio.response", {"audio": "abcde"},
+        {"session": {"session_id": bridge._session_id}}))
+    assert list(tmp_path.iterdir()) == []
+    assert bridge._replies.empty()

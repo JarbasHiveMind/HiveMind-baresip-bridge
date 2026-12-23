@@ -19,7 +19,7 @@ import queue
 import tempfile
 import threading
 from os.path import join
-from typing import Optional
+from typing import List, Optional, Tuple
 from uuid import uuid4
 
 from baresipy import BareSIP
@@ -32,7 +32,7 @@ from ovos_simple_listener import ListenerCallbacks, SimpleListener
 
 from hivemind_bus_client.client import HiveMessageBusClient
 
-from hivemind_baresip_bridge.config import SIPConfig, caller_uri
+from hivemind_baresip_bridge.config import SIPConfig, is_peer
 
 
 class CallCallbacks(ListenerCallbacks):
@@ -89,8 +89,8 @@ class BaresipBridge(BareSIP):
         self._listener: Optional[SimpleListener] = None
         self._session_id: Optional[str] = None
         self._caller: Optional[str] = None
-        # URI of the last caller rejected during a call
-        self._rejected: Optional[str] = None
+        # callers rejected during the active call
+        self._rejected: List[str] = []
         self._lock = threading.Lock()
         # (session id, wav file), played one at a time
         self._replies: queue.Queue = queue.Queue()
@@ -121,11 +121,13 @@ class BaresipBridge(BareSIP):
         if "Incoming call from: " in out:
             if in_call:
                 LOG.info(f"already in a call, rejecting: {out}")
-                # `b` ends the active call in baresip 3
                 caller = out.split("Incoming call from: ")[1]
-                self._rejected = caller_uri(
+                self._rejected.append(
                     caller.split(" - (press 'a' to accept)")[0])
-                self.do_command("/hangupall dir=in")
+                # until the active call is established, baresip counts it as
+                # an incoming call too, and the command would end both
+                if self._session_id is not None:
+                    self._reject_ringing_calls()
                 return
             if out.count("Incoming call from: ") > 1 or \
                     out.count(" - (press 'a' to accept)") > 1:
@@ -134,14 +136,42 @@ class BaresipBridge(BareSIP):
                 return
         elif in_call and ": session closed:" in out:
             peer = out.split(": session closed:")[0].strip()
-            if peer == self._rejected != caller_uri(self.current_call or ""):
+            ended = [c for c in self._rejected if is_peer(c, peer)]
+            if ended and not is_peer(self.current_call or "", peer):
                 LOG.debug(f"not the active call: {out}")
+                self._rejected.remove(ended[0])
+                return
+        elif "Call established: " in out:
+            if self._rejected:
+                self._reject_ringing_calls()
+            if not self._check_peer(out.split("Call established: ")[1].strip()):
                 return
         elif in_call and "command not found (hangupall)" in out:
             # baresip 1.0.0, where `b` ends the most recent call
             self.do_command("b")
             return
         super()._handle_output_line(out)
+
+    def _reject_ringing_calls(self) -> None:
+        # `b` ends the active call in baresip 3
+        self.do_command("/hangupall dir=in")
+
+    def _check_peer(self, peer: str) -> bool:
+        """End the established call if its peer is not an allowed caller.
+
+        When two calls ring together, `/accept` can answer the other one.
+        """
+        call = self.current_call_info
+        if call and call.direction == "out":
+            return True
+        if not is_peer(self.current_call or "", peer):
+            self.current_call = peer
+        if self.sip_config.is_allowed(self.current_call):
+            return True
+        LOG.warning(f"{peer} is not in the allowlist, hanging up")
+        self._rejected.clear()
+        self.hang()
+        return False
 
     def handle_incoming_call(self, number: str) -> None:
         LOG.info(f"Incoming call: {number}")
@@ -173,7 +203,13 @@ class BaresipBridge(BareSIP):
 
     def handle_call_ended(self, reason: str, number: Optional[str] = None) -> None:
         LOG.info(f"Call ended: {reason}")
+        if self._rejected and self._session_id is None:
+            # the call ended before it was established
+            self._reject_ringing_calls()
+        self._rejected.clear()
         self._stop_listener()
+        # baresip keeps the audio source for the next call
+        self.stop_audio()
 
     def _stop_listener(self) -> None:
         with self._lock:
@@ -219,10 +255,26 @@ class BaresipBridge(BareSIP):
         if not b64data:
             LOG.warning("speak:b64_audio.response had no audio payload")
             return
+        try:
+            audio = base64.b64decode(b64data)
+        except ValueError:
+            LOG.warning("speak:b64_audio.response had invalid base64")
+            return
         wav_file = join(tempfile.gettempdir(), f"hmbaresip_{uuid4().hex}.wav")
         with open(wav_file, "wb") as f:
-            f.write(base64.b64decode(b64data))
+            f.write(audio)
         self._replies.put((message.context["session"]["session_id"], wav_file))
+
+    def convert_audio(self, *args, **kwargs) -> Tuple[str, float]:
+        """Convert audio for `send_audio`, which plays the result at once.
+
+        Raises RuntimeError if the call changed during the conversion.
+        """
+        session_id = self._session_id
+        converted = super().convert_audio(*args, **kwargs)
+        if session_id != self._session_id:
+            raise RuntimeError("the call ended before its audio was ready")
+        return converted
 
     def _play_replies(self) -> None:
         """Play each reply to its end, outside the thread of the bus client."""
@@ -231,6 +283,9 @@ class BaresipBridge(BareSIP):
             try:
                 if session_id == self._session_id:
                     self.send_audio(wav_file)
+                    if session_id != self._session_id:
+                        # the call can end just before baresip gets the reply
+                        self.stop_audio()
             except Exception:
                 LOG.exception("could not play a reply")
             finally:
