@@ -13,13 +13,22 @@ A phone call to your HiveMind assistant.
 ```mermaid
 flowchart LR
     caller[SIP caller] <-->|SIP and RTP| bridge["hivemind-baresip-bridge<br/>baresip, VAD, STT"]
-    bridge -->|utterance, DTMF| core[hivemind-core]
-    core -->|speak:b64_audio.response| bridge
+    bridge -->|utterance, DTMF, speak:b64_audio| core["hivemind-core<br/>agent, TTS"]
+    core -->|speak, speak:b64_audio.response| bridge
 ```
 
-> **Warning:** the caller hears no reply to speech ([issue 43](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/issues/43)). The bridge sends the words of the caller to hivemind-core, but it does not request audio for a `speak` reply. It plays only the audio of a `speak:b64_audio.response` message.
+The server makes the reply audio. The bridge asks for it and plays it into the call.
 
 ## Quickstart
+
+On the machine of hivemind-core:
+
+```bash
+hivemind-core add-client --name baresip-bridge
+hivemind-core allow-msg recognizer_loop:utterance speak:b64_audio <node-id>
+```
+
+On the machine of the bridge:
 
 ```bash
 git clone https://github.com/JarbasHiveMind/HiveMind-baresip-bridge
@@ -34,13 +43,13 @@ hivemind-baresip-bridge \
   --sip-gateway sip.example.com
 ```
 
-[Setup](setup.md) gives each step.
+The server needs an agent, and a plugin that makes the reply audio. [Setup](setup.md) gives each step.
 
 ## Pages
 
 | Page | What you get |
 | :--- | :--- |
-| [Setup](setup.md) | A bridge that answers a call and sends the words to hivemind-core |
+| [Setup](setup.md) | A bridge that answers a call, sends the words to hivemind-core and speaks the reply |
 | [Reference](reference.md) | Each option and setting, each message, and the limits |
 
-The [demo](../demo/README.md) runs the whole chain in Docker.
+The [demo](../demo/README.md) runs a call through the whole chain in Docker.

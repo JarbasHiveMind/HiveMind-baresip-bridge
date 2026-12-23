@@ -1,7 +1,7 @@
 # Reference
 
 <!-- agent-hint
-covers: options, SIP settings, messages, limits, security, use from Python
+covers: options, SIP settings, allowlist, messages, limits, security, use from Python
 source: hivemind_baresip_bridge/__main__.py, hivemind_baresip_bridge/config.py, hivemind_baresip_bridge/bridge.py
 generated: none
 verify: ! grep -oE -e "^ +-{2}[a-z-]+" -e "^[|] \`-{2}[a-z-]+" docs/reference.md | grep -oE -e "-{2}[a-z-]+" | grep -vxE -e "-{2}help" | grep -vxF -f <(grep -oE -e "\"-{2}[a-z-]+" hivemind_baresip_bridge/__main__.py | tr -d "\"") | grep .
@@ -12,42 +12,25 @@ This page lists the options and settings of the bridge and the messages that it 
 
 ## Options
 
-The output of `hivemind-baresip-bridge --help`, without the log lines:
+`hivemind-baresip-bridge` takes these options.
 
-```text
-usage: hivemind-baresip-bridge [-h] [--host HOST] [--port PORT] [--key KEY]
-                               [--password PASSWORD] [--selfsigned]
-                               [--siteid SITEID] [--lang LANG]
-                               [--sip-user SIP_USER]
-                               [--sip-password SIP_PASSWORD]
-                               [--sip-gateway SIP_GATEWAY]
-                               [--sip-transport SIP_TRANSPORT]
-                               [--sip-config SIP_CONFIG] [--no-auto-answer]
+| Option | Meaning | Value when absent |
+| :--- | :--- | :--- |
+| `--host` | host of hivemind-core | the identity |
+| `--port` | port of hivemind-core | the identity, then 5678 |
+| `--key` | access key | the identity |
+| `--password` | password | the identity |
+| `--selfsigned` | accept a self-signed certificate | off |
+| `--siteid` | site identifier of the connection | the identity, then `unknown` |
+| `--lang` | language of a reply request | `en-us` |
+| `--sip-user` | SIP user name | environment, then file |
+| `--sip-password` | SIP password | environment, then file |
+| `--sip-gateway` | SIP registrar or gateway | environment, then file |
+| `--sip-transport` | SIP transport: `udp`, `tcp` or `tls` | environment, then file, then `udp` |
+| `--sip-config` | path of the SIP JSON file | `HIVEMIND_BARESIP_CONFIG`, then `~/.hivemind_baresip_bridge.json` |
+| `--no-auto-answer` | do not answer incoming calls | the file, then answer |
 
-Answer SIP calls and relay them to hivemind-core
-
-options:
-  -h, --help            show this help message and exit
-  --host HOST           hivemind-core host
-  --port PORT           hivemind-core port number
-  --key KEY             hivemind-core access key
-  --password PASSWORD   password for key derivation
-  --selfsigned          accept self signed certificates
-  --siteid SITEID       location identifier for message.context
-  --lang LANG           STT/TTS language
-  --sip-user SIP_USER   SIP account username
-  --sip-password SIP_PASSWORD
-                        SIP account password
-  --sip-gateway SIP_GATEWAY
-                        SIP registrar/gateway (omit for registrar-less mode)
-  --sip-transport SIP_TRANSPORT
-                        SIP transport (udp/tcp/tls)
-  --sip-config SIP_CONFIG
-                        path to the SIP JSON config file
-  --no-auto-answer      disable auto-answering incoming calls
-```
-
-`--key`, `--password`, `--host`, `--port` and `--siteid` replace the values of the identity. The port is 5678 when neither gives one. A host without `ws://` or `wss://` gets `ws://`. `--lang` defaults to `en-us`.
+A host without `ws://` or `wss://` gets `ws://`. The bridge uses `--lang` only when a `speak` message names no language. The OVOS configuration sets the recognition language.
 
 ## SIP settings
 
@@ -62,37 +45,60 @@ From low to high precedence: the JSON file, the environment, the options.
 | `auto_answer` | none | `--no-auto-answer` | `true` |
 | `allowlist` | none | none | empty, all callers |
 
-`--sip-config` or `HIVEMIND_BARESIP_CONFIG` names another file. Without a gateway, the bridge does not register and uses SIP URIs as they are.
+Without a gateway, the bridge does not register and uses SIP URIs as they are.
+
+## Allowlist
+
+`allowlist` is a list of strings. One string alone counts as a list of one. An empty list accepts each caller. An entry must be equal to one of these:
+
+- the SIP user or phone number, on any host, for example `+15551234567`
+- `user@host`, where the host has the port when the caller URI has one
+- `sip:user@host` or `sips:user@host`
+- the full SIP URI of the caller
+- the full caller string of the `Incoming call:` log line
+
+A partial number does not match. When the display name of the caller contains `:`, only the full caller string matches. The bridge also checks the peer of the established call, and ends the call when the peer is not allowed.
 
 ## Messages
 
-| The bridge sends | When |
+| The bridge sends | Data | When |
+| :--- | :--- | :--- |
+| `recognizer_loop:utterance` | `utterances`, `lang` | a phrase of the caller is recognized |
+| `recognizer_loop:speech.recognition.unknown` | none | the recognition fails |
+| `baresip.dtmf` | `char`, `duration` | the caller presses a key |
+| `speak:b64_audio` | `utterance`, `lang` | a `speak` message for the active call arrives |
+
+| The bridge reads | Action |
 | :--- | :--- |
-| `recognizer_loop:utterance` | a phrase of the caller is recognized |
-| `recognizer_loop:speech.recognition.unknown` | the recognition fails |
-| `baresip.dtmf`, with `char` and `duration` | the caller presses a key |
-| `speak:b64_audio` | `request_speak()` is called; the command does not call it ([issue 43](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/issues/43)) |
+| `speak` | asks for the audio of `data.utterance` |
+| `speak:b64_audio.response` | decodes the base64 WAV in `data.audio` and plays it into the call |
 
-An utterance has this context: `session.session_id` (a new identifier for each call), `caller`, `source` and `platform` (`hivemind-baresip-bridge`), and `destination` (`audio`).
+The bridge gives each call its own session identifier. It reads a `speak` or a response only when `context.session.session_id` is the identifier of the active call. It drops each other one.
 
-The bridge reads one message, `speak:b64_audio.response`. It decodes the base64 WAV in `data.audio` and plays it into the active call.
+The context of an utterance has `session.session_id`, `caller`, `source` and `platform` (`hivemind-baresip-bridge`), and `destination` (`audio`). The context of `baresip.dtmf` and of `speak:b64_audio` has `session`, `caller` and `source`.
 
 ## Limits
 
-- It handles one call at a time and rejects a second call.
+- The bridge handles one call at a time. It rejects a second call, and the first call continues.
 - It uses no wake word. The answered call starts the listener, and voice detection splits the speech.
-- Audio that arrives when no call is active is dropped.
+- The listener ends a phrase after a pause. A phrase holds at most 8 seconds of speech, the default of `ovos-simple-listener`.
+- Replies play one at a time.
+- A reply that arrives after its call ended is not played.
 
 ## Security
 
-- The SIP password is plain text in the file and in the environment. An option is visible in the process list.
+- The SIP password is plain text in the file and in the environment. An option is visible in the process list, `--password` and `--key` included.
 - The allowlist trusts the caller address that the SIP peer reports. It is a filter, not authentication.
-- The bridge records the audio that it receives to a temporary directory, and writes each reply to a WAV file there. Limit the access to that directory.
+- The default speech-to-text configuration sends the audio of the caller to public servers. [Setup](setup.md) shows how to change it.
+- The bridge records each call to WAV files in a directory that it creates under the system temporary directory. It does not delete them.
+- The bridge deletes each reply file after it plays or drops it. A converted copy of the last reply, `pybaresip.wav`, stays in the temporary directory.
 - Use `--selfsigned` only for a server whose certificate you trust.
 
 ## Use from Python
 
-`BaresipBridge(sip_config, bus, lang="en-us")` in `hivemind_baresip_bridge.bridge` takes a connected `HiveMessageBusClient`. It has `request_speak(utterance)`, and `accept_call()` from baresipy.
+`BaresipBridge(sip_config, bus, lang="en-us")` takes a connected `HiveMessageBusClient`. With the default `block=True`, the constructor waits until baresip is ready or stops. `load_sip_config()` in `hivemind_baresip_bridge.config` reads the SIP settings. `hivemind_baresip_bridge` exports `BaresipBridge` and `BridgeConfig`, which is the same class as `SIPConfig`.
+
+The bridge has `request_speak(utterance, lang=None)`. From baresipy it has `accept_call()`, `hang()` and `quit()`.
 
 ## Tests
 

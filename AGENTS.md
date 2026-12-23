@@ -1,6 +1,6 @@
 # AGENTS.md: HiveMind-baresip-bridge
 
-A SIP to HiveMind bridge: it answers phone calls with baresipy, runs local VAD and STT, and sends the text to hivemind-core.
+A SIP to HiveMind bridge. It answers phone calls with baresipy and runs VAD and STT plugins. It sends the text to hivemind-core and plays the reply into the call.
 
 ## Map
 
@@ -26,8 +26,9 @@ The tests replace the bus client and the baresip process, so they do not prove a
 - `__main__.connect()` builds one `HiveMessageBusClient`, connects it one time, then gives it to `BaresipBridge`. The bridge does not call `connect()` or `run_forever()`.
 - `connect()` gets a finite `handshake_max_retries`. The client default retries without end.
 - The bridge has its own identity, `NodeIdentity(app_name="baresip-bridge")`, and passes it to the client. A test enforces this.
-- Play the audio of `speak:b64_audio.response` as it arrives.
-- `self._lock` guards `_listener`, `_caller` and `_session_id`. Bus callbacks and baresipy callbacks can run at the same time.
+- A second call must not change the state of the active call. `test/test_calls.py` drives this with the output lines of baresip.
+- Play a reply only into the call that asked for it, one file at a time, outside the thread of the bus client.
+- `self._lock` guards the writes of `_listener`, `_caller` and `_session_id`. Bus callbacks read `_session_id` without the lock, because the lock is held while the speech plugins load.
 - hivemind-core owns the permissions of the client. Do not work around a denial. The caller allowlist is a separate SIP filter.
 
 ## Contributions
