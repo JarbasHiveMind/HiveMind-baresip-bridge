@@ -38,6 +38,12 @@ class TestLoadSIPConfig(unittest.TestCase):
         self.assertFalse(cfg.auto_answer)
         self.assertEqual(cfg.allowlist, ["1000"])
 
+    def test_allowlist_given_as_one_string_is_one_entry(self):
+        self._write({"allowlist": "+15551234567"})
+        cfg = load_sip_config(config_path=self.config_path)
+        self.assertEqual(cfg.allowlist, ["+15551234567"])
+        self.assertFalse(cfg.is_allowed("sip:1@pbx.example.com"))
+
     def test_missing_file_returns_defaults(self):
         cfg = load_sip_config(config_path=join(self.tmpdir, "nope.json"))
         self.assertIsNone(cfg.user)
