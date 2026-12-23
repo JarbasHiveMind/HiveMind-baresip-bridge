@@ -129,6 +129,10 @@ class BaresipBridge(BareSIP):
                 if self._session_id is not None:
                     self._reject_ringing_calls()
                 return
+            if self._session_id is not None:
+                # the last call ended with no `session closed:` line
+                self._rejected.clear()
+                self.handle_call_ended("replaced by a new call")
             if out.count("Incoming call from: ") > 1 or \
                     out.count(" - (press 'a' to accept)") > 1:
                 LOG.warning(f"the caller name imitates baresip, rejecting: {out}")

@@ -19,6 +19,7 @@ from hivemind_baresip_bridge.config import SIPConfig, caller_uri
 ACCOUNT = "sip:bridge@pbx.example.com"
 ALICE = "sip:+15551234567@pbx.example.com"
 BOB = "sip:+15559876543@pbx.example.com"
+CAROL = "sip:+15550001111@pbx.example.com"
 
 # baresip 1.0.0 and baresip 1.1.0 or later
 LINE_FORMATS = [
@@ -212,6 +213,50 @@ def test_next_call_is_answered_after_the_first_ends(make_bridge):
 
     ring(bridge, BOB)
     assert commands(bridge) == ["/accept", "/accept"]
+
+
+def hang(bridge):
+    bridge._handle_output_line("failed to set audio-source (No such device)")
+
+
+def close_without_a_reason(bridge):
+    bridge._handle_output_line(
+        f"{ACCOUNT}: Call with {ALICE} terminated (duration: 5 secs)")
+
+
+@pytest.mark.parametrize("end", [hang, close_without_a_reason])
+def test_two_callers_after_a_call_with_no_session_closed_line(make_bridge, end):
+    bridge = make_bridge()
+    establish(bridge, ALICE)
+    listener = bridge._listener
+    end(bridge)
+    bridge.baresip.sendline.reset_mock()
+
+    ring(bridge, BOB)
+    ring(bridge, CAROL)
+    # here `/hangupall dir=in` would end the call of Bob too
+    assert commands(bridge) == ["/accept"]
+    listener.stop.assert_called_once_with()
+    bridge._handle_output_line(f"{ACCOUNT}: Call established: {BOB}")
+    assert commands(bridge) == ["/accept", "/hangupall dir=in"]
+    assert caller_uri(bridge._caller) == BOB
+
+
+@pytest.mark.parametrize("end", [hang, close_without_a_reason])
+def test_late_reply_is_not_played_to_the_next_caller(make_bridge, end):
+    bridge = make_bridge()
+    establish(bridge, ALICE)
+    alice = bridge._session_id
+    end(bridge)
+    ring(bridge, BOB)
+    assert commands(bridge)[-1] == "/accept"
+
+    with patch.object(bridge, "send_audio") as send_audio:
+        bridge.bus.emit(Message("speak:b64_audio.response",
+                                {"utterance": "x", "audio": "eA=="},
+                                {"session": {"session_id": alice}}))
+        bridge._replies.join()
+    send_audio.assert_not_called()
 
 
 # -- the allowlist ----------------------------------------------------------
