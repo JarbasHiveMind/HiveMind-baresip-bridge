@@ -1,12 +1,26 @@
 # SIP voice demo and session-isolation e2e test
 
-This demo starts a local HiveMind voice stack in Docker and places real
-SIP calls into it. A caller dials the bridge, asks "what time is it?", and
-hears a spoken answer. The demo agent sends the audio of the answer itself, as a
-`speak:b64_audio.response` message.
+<!-- agent-hint
+covers: the demo stack, how to run it, the end-to-end test
+source: demo/docker-compose.yml, demo/agent/stub_agent.py, demo/caller/caller.py, demo/test/test_e2e_session_isolation.py
+generated: none
+verify: ! grep -oE -e '^- \*\*[a-z]+\*\*:' -e 'compose service `[a-z]+`' demo/README.md | grep -oE -e '[a-z]+\*\*' -e '`[a-z]+`' | tr -d '*`' | grep -vxF -f <(sed -nE 's/^  ([a-z]+):$/\1/p' demo/docker-compose.yml) | grep .
+see: ../README.md, ../docs/setup.md
+-->
 
-An ordinary `speak` reply of a skill is not
-played ([issue 43](https://github.com/JarbasHiveMind/HiveMind-baresip-bridge/issues/43)).
+This demo starts a local HiveMind voice stack in Docker and places real
+SIP calls into it. A caller dials the bridge and asks "what time is it?". The
+bridge turns the speech into text, and the text reaches the demo agent through
+hivemind-core.
+
+The caller hears no answer. The demo agent sends the audio as a
+`speak:b64_audio.response` message, but it keeps the routing context of the
+request, so hivemind-core delivers the message to no client.
+
+With the demo server, the bridge also plays no ordinary `speak` reply of a
+skill. The demo server does not grant `speak:b64_audio` to the bridge, and it
+has no text-to-speech plugin. [Setup](../docs/setup.md) shows how to configure
+both.
 
 The same stack is an end-to-end test of **per-call session isolation**: every call the bridge answers
 gets its own session, with no state shared between calls.
@@ -14,7 +28,7 @@ gets its own session, with no state shared between calls.
 ## What it shows
 
 ```
-caller ──SIP/RTP──> asterisk ──SIP/RTP──> bridge ──HiveMind bus──> hub
+caller ──SIP/RTP──> asterisk ──SIP/RTP──> bridge ──HiveMind bus──> hivemind-core
                                                                      │
                                                        OVOS bus (messagebus)
                                                                      │
@@ -22,14 +36,17 @@ caller ──SIP/RTP──> asterisk ──SIP/RTP──> bridge ──HiveMind 
 ```
 
 - **caller**: a headless `baresipy` client. It registers to the PBX, plays a
-  pre-recorded question into the call, and records the answer audio.
+  pre-recorded question into the call, and records the audio that it receives.
 - **asterisk**: a small PBX that bridges the audio between the caller and the
-  bridge. Two accounts (`caller` and `hmbridge`) and one dialplan rule.
+  bridge. It has two accounts, `caller` and `hmbridge`. The dialplan routes the
+  extension `hmbridge` and its alias `100` to the bridge.
 - **bridge**: the HiveMind-baresip-bridge, built from this repository. It
   answers the call, runs the caller's speech through speech-to-text, forwards
-  the recognized text to hivemind-core, and plays the answer audio.
-- **hub**: the compose service that runs `hivemind-core`. It relays the traffic
-  of each client onto the internal OVOS bus and routes replies back.
+  the recognized text to hivemind-core, and plays the reply audio that
+  hivemind-core delivers.
+- **hivemind-core** (the compose service `hub`): the server. It puts the messages
+  of each client on the internal OVOS bus. It delivers a reply only to a client
+  that the `destination` of the reply names.
 - **agent**: a minimal skill on the OVOS bus. It answers "what time is it?"
   and records the session id of every request it receives.
 - **stt**: an offline speech-to-text server (faster-whisper, tiny model).
@@ -74,8 +91,8 @@ asserts:
 
 1. Both calls established and the bridge forwarded an utterance for each.
 2. hivemind-core relayed **two distinct** session ids to the agent.
-3. When call audio flows, the caller captured answer audio. The test does not
-   fail when the container has no audio path.
+
+The test also prints whether the caller recorded audio. It does not assert this.
 
 The test is skipped automatically where docker is not available.
 
@@ -89,10 +106,11 @@ session model needs `hivemind-core >= 4.13.18a1` and
 
 ## Timezone fidelity
 
-The agent answers "what time is it?" for the timezone that the session of the
-call declares: a call that declares `Europe/Berlin` hears Berlin time.
+The agent makes its answer to "what time is it?" for the timezone that the
+session of the call declares. For `Europe/Berlin`, the answer gives Berlin time.
 
-The bridge declares a session id and no location timezone, so in the demo the
-agent answers with its own clock and labels it UTC. To get an answer for the
-timezone of the caller, set `session.location.timezone.code` in the message
-context of the bridge (`_context()` in `bridge.py`).
+The session of the bridge carries the location of the OVOS configuration of the
+bridge. `demo/bridge/mycroft.conf` sets no location, so the agent uses the OVOS
+default, `America/Chicago`. To get another timezone, set
+`location.timezone.code` in `demo/bridge/mycroft.conf`. All calls then use that
+timezone.

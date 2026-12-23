@@ -40,7 +40,7 @@ The steps below explain each part.
 
 Use one of these.
 
-**Your own Asterisk server.** Run [Asterisk](https://www.asterisk.org/) with two extensions, one for the bridge and one for the phone that calls. `pjsip.conf` defines the accounts and `extensions.conf` routes the calls. [demo/asterisk](../demo/asterisk) has an example of both files. The demo runs the `andrius/asterisk` Docker image. The bridge and the calling phone must reach the server, so a LAN is sufficient. Call with a SIP softphone such as Linphone or Zoiper.
+**Your own Asterisk server.** Run [Asterisk](https://www.asterisk.org/) with two accounts, one for the bridge and one for the phone that calls. `pjsip.conf` defines the accounts and `extensions.conf` routes the calls. [demo/asterisk](../demo/asterisk) has an example of both files. The demo runs the `andrius/asterisk` Docker image. The bridge and the calling phone must reach the server, so a LAN is sufficient. Call with a SIP softphone such as Linphone or Zoiper.
 
 **A SIP provider.** A provider gives you a user name, a password, a gateway host and usually a public phone number.
 
@@ -169,7 +169,9 @@ The image writes the SIP file from `SIP_USER`, `SIP_PASSWORD` and `SIP_GATEWAY`,
 
 **`ConnectionRefusedError: HiveMind refused this identity: invalid api key`.** The access key is wrong, or the server does not have this client.
 
-**`RuntimeError: timed out waiting for handshake`.** The server does not answer, or the password is wrong. For a wrong password, the log also shows `protocol v3 Noise handshake FAILED`. The bridge retries the handshake 10 times and then stops.
+**`ConnectionRefusedError: the password is wrong`.** The password of the bridge is not the password of this client on the server. The log also shows `protocol v3 Noise handshake FAILED`. Run the command of step 4 with the correct password. With `hivemind-bus-client` before 1.3.16a1, a wrong password gives the timeout below.
+
+**`RuntimeError: timed out waiting for handshake`.** The server does not answer. The bridge retries the handshake 10 times and then stops.
 
 **The server key changed.** The log shows `server Noise static key CHANGED`. The bridge stores the key of hivemind-core at the first connection and refuses a different one. If you installed the server again, remove the stored key and start the bridge:
 
@@ -179,7 +181,7 @@ hivemind-client --app baresip-bridge forget-server
 
 If you run the bridge with `--host` or `--port`, give the same options to this command. If you did not change the server, find out which machine answers at that address.
 
-**The identity file of the bridge was deleted.** The bridge creates another key, and the server refuses it. Run `hivemind-core reset-noise-pin <node-id>` on the server.
+**The identity directory of the bridge was deleted.** `~/.config/hivemind/baresip-bridge/` holds the credentials and the private key of the bridge. Run the command of step 4 again. The bridge then creates another key, and the server refuses it until you run `hivemind-core reset-noise-pin <node-id>` on the server. When only `_identity.json` is missing, the command of step 4 is sufficient.
 
 ---
 

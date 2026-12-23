@@ -52,4 +52,4 @@ The server needs an agent, and a plugin that makes the reply audio. [Setup](setu
 | [Setup](setup.md) | A bridge that answers a call, sends the words to hivemind-core and speaks the reply |
 | [Reference](reference.md) | Each option and setting, each message, and the limits |
 
-The [demo](../demo/README.md) runs a call through the whole chain in Docker.
+The [demo](../demo/README.md) runs calls from a SIP caller to an agent in Docker.
