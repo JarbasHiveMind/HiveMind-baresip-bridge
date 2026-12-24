@@ -22,8 +22,8 @@ skill. The demo server does not grant `speak:b64_audio` to the bridge, and it
 has no text-to-speech plugin. [Setup](../docs/setup.md) shows how to configure
 both.
 
-The same stack is an end-to-end test of **per-call session isolation**: every call the bridge answers
-gets its own session, with no state shared between calls.
+The same stack is an end-to-end test of **per-call session isolation**: each call that the bridge answers
+gets its own session id.
 
 ## What it shows
 
@@ -47,8 +47,9 @@ caller ──SIP/RTP──> asterisk ──SIP/RTP──> bridge ──HiveMind 
 - **hivemind-core** (the compose service `hub`): the server. It puts the messages
   of each client on the internal OVOS bus. It delivers a reply only to a client
   that the `destination` of the reply names.
-- **agent**: a minimal skill on the OVOS bus. It answers "what time is it?"
-  and records the session id of every request it receives.
+- **agent**: a small script on the OVOS bus that does the work of the agent. It
+  answers "what time is it?" and records the session id of each request that it
+  receives.
 - **stt**: an offline speech-to-text server (faster-whisper, tiny model).
 - **messagebus**: the internal OVOS bus.
 
@@ -73,8 +74,8 @@ attempt number increases:
 [caller] call established
 ```
 
-The agent logs one line for each call. After the log prefix, the line has this
-form:
+The agent logs one line for each utterance that it receives. After the log
+prefix, the line has this form:
 
 ```
 recorded session_id='<id of call 1>' utterance='<text of call 1>'
@@ -82,6 +83,17 @@ recorded session_id='<id of call 2>' utterance='<text of call 2>'
 ```
 
 Two calls give two different session ids. This is per-call session isolation.
+
+Each run needs new containers and an empty shared directory. To run the demo
+again:
+
+```
+docker compose down
+DEMO_SHARED_DIR=$(mktemp -d) docker compose up --build
+```
+
+A restarted server container registers a second client, and then stops at the
+permission step. The bridge can also read the identity file of the previous run.
 
 ## Run the end-to-end test
 
@@ -104,8 +116,8 @@ The test is skipped automatically where docker is not available.
 The bridge makes a new session id when a call is established
 (`handle_call_established` in `hivemind_baresip_bridge/bridge.py`). Each message
 of the call carries that id, so the agent sees one session for each call. The
-session model needs `hivemind-core >= 4.13.18a1` and
-`hivemind-bus-client >= 1.0.16a1`.
+session model needs hivemind-core 4.13.18a1 or later. The bridge package asks
+for `hivemind-bus-client` 1.2.1a1 or later.
 
 ## Timezone fidelity
 

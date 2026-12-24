@@ -169,11 +169,11 @@ The image writes the SIP file from `SIP_USER`, `SIP_PASSWORD` and `SIP_GATEWAY`,
 
 **`ConnectionRefusedError: HiveMind refused this identity: invalid api key`.** The access key is wrong, or the server does not have this client.
 
-**`ConnectionRefusedError: the password is wrong`.** The password of the bridge is not the password of this client on the server. The log also shows `protocol v3 Noise handshake FAILED`. Run the command of step 4 with the correct password. With `hivemind-bus-client` before 1.3.16a1, a wrong password gives only the next error.
+**`ConnectionRefusedError: the password is wrong`.** The password of the bridge is not the password of this client on the server. The log also shows `protocol v3 Noise handshake FAILED`. Run the command of step 4 with the correct password. With `hivemind-bus-client` before 1.3.16a1, a wrong password does not give this error. It gives the next error from hivemind-core 5.3.15a1 or later, and `RuntimeError: timed out waiting for handshake` from an older hivemind-core.
 
 **`ConnectionRefusedError: HiveMind refused this identity: too many failed handshakes`.** hivemind-core 5.3.15a1 or later refuses an access key after 5 failed handshakes in 60 seconds, with the default settings. You then get this error also with the correct password. Correct the password, wait 60 seconds and start the bridge again.
 
-**`RuntimeError: timed out waiting for handshake`.** The server does not answer. The bridge retries the handshake 10 times and then stops.
+**`RuntimeError: timed out waiting for handshake`.** The server does not answer. The bridge retries the handshake 10 times and then stops. A wrong password also gives this error with `hivemind-bus-client` before 1.3.16a1 and hivemind-core before 5.3.15a1.
 
 **The server key changed.** The log shows `server Noise static key CHANGED`. The bridge stores the key of hivemind-core at the first connection and refuses a different one. If you installed the server again, remove the stored key and start the bridge:
 
