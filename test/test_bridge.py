@@ -1,9 +1,13 @@
 import base64
+import os
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
 import baresipy
+from ovos_bus_client.message import Message
 
 from hivemind_baresip_bridge.bridge import BaresipBridge, CallCallbacks
 from hivemind_baresip_bridge.config import SIPConfig
@@ -129,40 +133,42 @@ class TestDTMF(unittest.TestCase):
 
 
 class TestTTSPlayback(unittest.TestCase):
+    def _response(self, session_id="sess-1", **data):
+        return Message("speak:b64_audio.response", data,
+                       {"session": {"session_id": session_id}})
+
     def test_speak_response_triggers_send_audio(self):
         bridge = make_bridge()
+        bridge._session_id = "sess-1"
         wav_bytes = b"RIFF....fake-wav-data"
-        message = MagicMock()
-        message.data = {"audio": base64.b64encode(wav_bytes).decode("utf-8")}
+        played, done = [], threading.Event()
 
-        bridge._call_status = "ESTABLISHED"
-        with patch.object(bridge, "send_audio") as send_audio:
-            bridge.handle_tts_b64_response(message)
+        def send_audio(wav_file):
+            with open(wav_file, "rb") as f:
+                played.append((wav_file, f.read()))
+            done.set()
 
-        send_audio.assert_called_once()
-        wav_path = send_audio.call_args[0][0]
-        with open(wav_path, "rb") as f:
-            self.assertEqual(f.read(), wav_bytes)
+        with patch.object(bridge, "send_audio", side_effect=send_audio):
+            bridge.handle_tts_b64_response(
+                self._response(audio=base64.b64encode(wav_bytes).decode()))
+            self.assertTrue(done.wait(10))
+            self.assertEqual(played[0][1], wav_bytes)
+            # the bridge deletes a reply after it was played
+            deadline = time.monotonic() + 10
+            while os.path.exists(played[0][0]) and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertFalse(os.path.exists(played[0][0]))
 
     def test_speak_response_dropped_without_active_call(self):
         bridge = make_bridge()
-        message = MagicMock()
-        message.data = {"audio": base64.b64encode(b"data").decode("utf-8")}
-
-        bridge._call_status = "DISCONNECTED"
-        with patch.object(bridge, "send_audio") as send_audio:
-            bridge.handle_tts_b64_response(message)
-
-        send_audio.assert_not_called()
+        bridge.handle_tts_b64_response(self._response(audio="ZGF0YQ=="))
+        self.assertTrue(bridge._replies.empty())
 
     def test_speak_response_without_audio_payload_is_ignored(self):
         bridge = make_bridge()
-        message = MagicMock()
-        message.data = {}
-        bridge._call_status = "ESTABLISHED"
-        with patch.object(bridge, "send_audio") as send_audio:
-            bridge.handle_tts_b64_response(message)
-        send_audio.assert_not_called()
+        bridge._session_id = "sess-1"
+        bridge.handle_tts_b64_response(self._response())
+        self.assertTrue(bridge._replies.empty())
 
     def test_request_speak_emits_b64_audio_request(self):
         bridge = make_bridge()
@@ -177,3 +183,10 @@ class TestTTSPlayback(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestContextDestination(unittest.TestCase):
+    def test_destination_is_a_string(self):
+        # OVOS-MSG-1 §3.3: destination is a string, with no list form.
+        cb = CallCallbacks(MagicMock(), caller="100", session_id="s")
+        self.assertEqual(cb._context()["destination"], "audio")
