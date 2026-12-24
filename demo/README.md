@@ -61,17 +61,20 @@ cd demo
 docker compose up --build
 ```
 
-The caller places two calls, then the stack settles. Watch for these lines:
+The caller places two calls, then the stack settles. Watch for these lines, each
+after a timestamp. The caller dials again when a call is not established, and the
+attempt number increases:
 
 ```
 [caller] registered to asterisk
-[caller] call #1: dialling sip:hmbridge@asterisk
+[caller] call #1: dialling sip:hmbridge@asterisk (attempt 1)
 [caller] call established
-[caller] call #2: dialling sip:hmbridge@asterisk
+[caller] call #2: dialling sip:hmbridge@asterisk (attempt 1)
 [caller] call established
 ```
 
-The agent logs one line of this form for each call:
+The agent logs one line for each call. After the log prefix, the line has this
+form:
 
 ```
 recorded session_id='<id of call 1>' utterance='<text of call 1>'
